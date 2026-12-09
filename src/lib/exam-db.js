@@ -87,6 +87,18 @@ import { saveBankQuestions } from './bank-db';
  * @param {import('@supabase/supabase-js').SupabaseClient} supabase
  * @param {{ subjectId?: string }} [opts]
  */
+/**
+ * นักเรียนที่พักการเรียน/ย้าย-ออก (ตั้งในระบบ ปพ.5 ตาราง student_status) — ซ่อนจากรายชื่อห้อง
+ * ถ้าอ่านตารางไม่ได้ ให้คืนรายชื่อเดิมทั้งหมด (ไม่ให้หน้าสอบพังเพราะฟีเจอร์เสริม)
+ */
+export async function excludeInactiveStudents(supabase, rows) {
+  if (!rows?.length) return rows || [];
+  const { data, error } = await supabase.from('student_status').select('student_id');
+  if (error || !data?.length) return rows;
+  const off = new Set(data.map(r => r.student_id));
+  return rows.filter(s => !off.has(s.id));
+}
+
 export async function listMyExamSets(supabase, opts = {}) {
   const { data: { user } } = await supabase.auth.getUser();
   let query = supabase
@@ -424,13 +436,14 @@ export async function getRoundReport(supabase, roundId) {
 
   const subject = round.online_exam_sets?.subjects;
 
-  const { data: roster, error: rosterError } = await supabase
+  let { data: roster, error: rosterError } = await supabase
     .from('students')
     .select('id, student_code, student_name, prefix')
     .eq('grade_level', subject?.grade_level ?? '')
     .eq('room', subject?.room ?? '')
     .order('student_code', { ascending: true });
   if (rosterError) throw rosterError;
+  roster = await excludeInactiveStudents(supabase, roster);
 
   const { data: attempts, error: attemptsError } = await supabase
     .from('online_exam_attempts')
@@ -529,13 +542,14 @@ export async function getRoundMonitor(supabase, roundId) {
 
   const subject = round.online_exam_sets?.subjects;
 
-  const { data: roster, error: rosterError } = await supabase
+  let { data: roster, error: rosterError } = await supabase
     .from('students')
     .select('id, student_code, student_name, prefix')
     .eq('grade_level', subject?.grade_level ?? '')
     .eq('room', subject?.room ?? '')
     .order('student_code', { ascending: true });
   if (rosterError) throw rosterError;
+  roster = await excludeInactiveStudents(supabase, roster);
 
   const { data: attempts, error: attemptsError } = await supabase
     .from('online_exam_attempts')

@@ -26,6 +26,7 @@ import { getConfigValues } from '../lib/config-db';
 import { useAuth } from '../lib/AuthContext';
 import { formatStudentName } from '../lib/student-name';
 import { formatGradeRoom, formatThaiDateTime } from '../lib/format';
+import { excludeInactiveStudents } from '../lib/exam-db';
 
 // Every quiz remembers the paper format it was printed with (omr_quizzes.paper_layout,
 // .cols — see omr-db.js/getQuizWithAnswerKey), so scanning warps/reads against the
@@ -338,7 +339,7 @@ export default function OMRScanTool() {
         .eq('grade_level', row.subjects?.grade_level)
         .eq('room', row.subjects?.room)
         .order('student_code', { ascending: true });
-      setStudents(error ? [] : (data || []));
+      setStudents(error ? [] : await excludeInactiveStudents(supabase, data || []));
       refreshRoster(quiz.id);
     } catch (err) {
       setQuizLoadError(err.message || 'โหลดชุดข้อสอบไม่สำเร็จ');

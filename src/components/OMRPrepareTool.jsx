@@ -20,6 +20,7 @@ import { updateAnswerKeyAndRegrade, createQuiz, getQuizWithAnswerKey, listQuizze
 import ConfirmDialog from './ConfirmDialog';
 import { formatStudentName } from '../lib/student-name';
 import { formatGradeRoom } from '../lib/format';
+import { excludeInactiveStudents } from '../lib/exam-db';
 
 // Order-independent fingerprint of the answer key over the sheet's actual
 // questions — used to tell whether a loaded quiz's key has been edited.
@@ -315,7 +316,7 @@ export default function OMRPrepareTool() {
             .eq('grade_level', subj.grade_level)
             .eq('room', subj.room)
             .order('student_code', { ascending: true });
-          setClassStudents(error ? [] : (data || []));
+          setClassStudents(error ? [] : await excludeInactiveStudents(supabase, data || []));
         } finally {
           setLoadingClassStudents(false);
         }

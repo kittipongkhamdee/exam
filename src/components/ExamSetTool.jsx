@@ -425,6 +425,8 @@ export default function ExamSetTool() {
   // Subject+room groups in "ชุดข้อสอบที่สร้างไว้แล้ว" that the teacher has
   // expanded — every group starts collapsed by default.
   const [expandedExamSetGroups, setExpandedExamSetGroups] = useState(new Set());
+  // Terms the teacher has flipped from their default (newest open, older closed).
+  const [flippedTerms, setFlippedTerms] = useState(new Set());
   const [qualityStats, setQualityStats] = useState({});
   const [filterDifficulty, setFilterDifficulty] = useState('');
   const [filterIndicatorId, setFilterIndicatorId] = useState('');
@@ -611,6 +613,14 @@ export default function ExamSetTool() {
     setExpandedQuestionIds(prev => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleTerm(key) {
+    setFlippedTerms(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
       return next;
     });
   }
@@ -1330,11 +1340,23 @@ export default function ExamSetTool() {
         {setsLoading && <div className="text-sm text-gray-500">กำลังโหลด...</div>}
         {!setsLoading && examSets.length === 0 && <div className="text-sm text-gray-500">ยังไม่มีชุดข้อสอบ</div>}
         {examSets.length > 0 && (
-          <div className="space-y-5">
-            {groupSetsByTerm(examSets).map(termGroup => (
+          <div className="space-y-3">
+            {groupSetsByTerm(examSets).map((termGroup, termIndex) => {
+              const termOpen = (termIndex === 0) !== flippedTerms.has(termGroup.key);
+              return (
               <div key={termGroup.key}>
-                <div className="text-sm font-bold text-indigo-700 bg-indigo-50 rounded-lg px-3 py-1.5 mb-3">{termGroup.label}</div>
-                <div className="space-y-5">
+                <button
+                  type="button"
+                  aria-expanded={termOpen}
+                  onClick={() => toggleTerm(termGroup.key)}
+                  className="w-full flex items-center gap-2 text-left text-sm font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition-colors rounded-lg px-3 py-2"
+                >
+                  <span className="flex-1">{termGroup.label}</span>
+                  <span className={pill + ' bg-white text-indigo-700'}>{termGroup.items.length} ชุด</span>
+                  <ChevronDownIcon className={'h-4 w-4 shrink-0 transition-transform ' + (termOpen ? '' : '-rotate-90')} />
+                </button>
+                {termOpen && (
+                <div className="space-y-5 mt-3">
                 {groupByGradeLevel(groupBySubject(termGroup.items)).map(gradeGroup => (
                   <div key={gradeGroup.name}>
                     <div className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">{gradeGroup.name}</div>
@@ -1394,8 +1416,10 @@ export default function ExamSetTool() {
                   </div>
                 ))}
                 </div>
+                )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

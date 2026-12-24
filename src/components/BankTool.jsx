@@ -17,9 +17,10 @@ import { listMySubjects, listIndicatorsForSubject, listEvalPlanUnitsForSubject, 
 import { getBankQuestionQualityStats } from '../lib/exam-db';
 import { downloadBankQuestionTemplate, parseBankQuestionCsv } from '../lib/bank-import';
 import { formatGradeRoom } from '../lib/format';
-import { compareTermDesc, subjectTitle, termKey, termLabel } from '../lib/subject-term';
+import { groupByTerm, subjectTitle, termKey, termLabel } from '../lib/subject-term';
 import ConfirmDialog from './ConfirmDialog';
 import SubjectOptions from './SubjectOptions';
+import TermSection from './TermSection';
 
 const DIFFICULTIES = [
   { value: 'easy', label: 'ง่าย' },
@@ -179,11 +180,11 @@ function groupBySubject(items) {
   for (const item of items) {
     const s = item.subjects;
     const key = `${s?.subject_code || s?.subject_name}__${s?.grade_level}__${termKey(s)}`;
-    if (!groups.has(key)) groups.set(key, { key, subject: s, name: `${subjectTitle(s)} (ชั้น ม.${s?.grade_level}) · ${termLabel(s)}`, rows: [] });
+    if (!groups.has(key)) groups.set(key, { key, academic_year: s?.academic_year, semester: s?.semester, name: `${subjectTitle(s)} (ชั้น ม.${s?.grade_level})`, rows: [] });
     groups.get(key).rows.push(item);
   }
   return [...groups.values()]
-    .sort((a, b) => compareTermDesc(a.subject, b.subject) || a.name.localeCompare(b.name, 'th', { numeric: true }));
+    .sort((a, b) => a.name.localeCompare(b.name, 'th', { numeric: true }));
 }
 
 // Image upload/preview/remove control shown only on manual (source:
@@ -1070,14 +1071,23 @@ export default function BankTool() {
                   .map(group => ({
                     ...group,
                     rows: term
-                      ? group.rows.filter(q => group.name.toLowerCase().includes(term) || q.question_text?.toLowerCase().includes(term))
+                      ? group.rows.filter(q => `${group.name} ${termLabel(group)}`.toLowerCase().includes(term) || q.question_text?.toLowerCase().includes(term))
                       : group.rows,
                   }))
                   .filter(group => group.rows.length > 0);
                 if (term && filteredGroups.length === 0) {
                   return <div className="text-sm text-gray-500 py-2">ไม่พบข้อสอบที่ตรงกับคำค้นหา</div>;
                 }
-                return filteredGroups.map(group => {
+                return groupByTerm(filteredGroups).map((termGroup, termIndex) => (
+                  <TermSection
+                    key={termGroup.key}
+                    label={termGroup.label}
+                    count={`${termGroup.items.reduce((sum, g) => sum + g.rows.length, 0)} ข้อ`}
+                    defaultOpen={termIndex === 0}
+                    forceOpen={!!term}
+                  >
+                    <div className="space-y-2 mt-2 mb-3">
+                    {termGroup.items.map(group => {
               const expanded = term ? true : expandedGroups.has(group.key);
               return (
                 <div key={group.key} className="border border-gray-200 rounded-lg overflow-hidden">
@@ -1264,7 +1274,10 @@ export default function BankTool() {
                   })()}
                 </div>
               );
-                });
+                })}
+                    </div>
+                  </TermSection>
+                ));
               })()}
             </div>
           </>

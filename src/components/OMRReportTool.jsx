@@ -14,6 +14,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { choiceLetters } from '../lib/omr-core';
 import { supabase } from '../lib/supabaseClient';
 import { getQuizWithAnswerKey, listMyQuizzes, listScanResultsForQuiz, getItemAnalysisForQuiz } from '../lib/omr-db';
+import { groupByTerm, subjectWithClass, termLabel } from '../lib/subject-term';
+import TermSection from './TermSection';
 import ItemAnalysisTable from './ItemAnalysisTable';
 import { formatStudentName } from '../lib/student-name';
 import { exportItemAnalysisExcel, exportItemAnalysisPdf } from '../lib/item-analysis-export';
@@ -118,7 +120,7 @@ export default function OMRReportTool() {
   const filteredQuizzes = quizzes.filter(q => {
     if (gradeFilter && q.subjects?.grade_level !== gradeFilter) return false;
     if (!quizFilter.trim()) return true;
-    const hay = `${q.title} ${q.subjects?.subject_name || ''} ${q.subjects?.subject_code || ''}`.toLowerCase();
+    const hay = `${q.title} ${q.subjects?.subject_name || ''} ${q.subjects?.subject_code || ''} ${termLabel(q.subjects)}`.toLowerCase();
     return hay.includes(quizFilter.trim().toLowerCase());
   });
 
@@ -161,8 +163,14 @@ export default function OMRReportTool() {
             ยังไม่มีชุดข้อสอบที่เตรียมไว้ — ไปที่หน้า <a href="/omr/prepare" className="text-indigo-600 font-semibold">เตรียมข้อสอบ</a> ก่อน
           </div>
         )}
-        <div className="space-y-2">
-          {filteredQuizzes.map((q, i) => (
+        <div className="space-y-3">
+          {groupByTerm(filteredQuizzes, q => q.subjects).map((termGroup, termIndex) => (
+          <TermSection
+            key={termGroup.key} label={termGroup.label} count={`${termGroup.items.length} ชุด`}
+            defaultOpen={termIndex === 0} forceOpen={!!quizFilter.trim() || !!gradeFilter}
+          >
+          <div className="space-y-2 mt-2">
+          {termGroup.items.map((q, i) => (
             <button
               key={q.id}
               onClick={() => handleSelectQuiz(q)}
@@ -174,11 +182,14 @@ export default function OMRReportTool() {
               <div className="min-w-0 flex-1">
                 <div className="font-semibold text-gray-900 truncate">{i + 1}. {q.title}</div>
                 <div className="text-sm text-gray-500 mt-0.5 truncate">
-                  {q.subjects?.subject_name} (ชั้น {formatGradeRoom(q.subjects?.grade_level, q.subjects?.room)}) · {q.num_questions} ข้อ
+                  {subjectWithClass(q.subjects)} · {q.num_questions} ข้อ
                 </div>
               </div>
               <ChevronRightIcon className="h-4 w-4 text-gray-300 shrink-0" />
             </button>
+          ))}
+          </div>
+          </TermSection>
           ))}
         </div>
       </div>

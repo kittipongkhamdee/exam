@@ -10,7 +10,7 @@ import { resizeImageToFit } from '@/lib/image-resize';
 import { formatStudentName } from '@/lib/student-name';
 import { listExamAuditLog, EXAM_AUDIT_ACTION_LABEL, listTeacherLastLogins } from '@/lib/exam-db';
 import ConfirmDialog from '@/components/ConfirmDialog';
-import { formatGradeRoom } from '@/lib/format';
+import { subjectWithClass, termLabel } from '@/lib/subject-term';
 import { EXAM_RULES_CONFIG_KEY, DEFAULT_EXAM_RULES, renderExamRulesHtml } from '@/lib/exam-rules';
 
 const btnTiny = 'bg-gray-100 text-gray-900 px-2.5 py-1.5 rounded-md text-xs font-semibold hover:bg-gray-200';
@@ -191,7 +191,7 @@ function ScanPhotosPanel() {
                         {p.students?.student_code} {formatStudentName(p.students)}
                       </div>
                       <div className="text-xs text-gray-500 truncate">
-                        {p.omr_quizzes?.title} · {p.omr_quizzes?.subjects?.subject_name} (ชั้น {formatGradeRoom(p.omr_quizzes?.subjects?.grade_level, p.omr_quizzes?.subjects?.room)})
+                        {p.omr_quizzes?.title} · {subjectWithClass(p.omr_quizzes?.subjects)} · {termLabel(p.omr_quizzes?.subjects)}
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0 ml-3">
@@ -300,7 +300,7 @@ function QuizzesPanel() {
                     <div className="min-w-0">
                       <div className="font-medium text-gray-900 truncate">{i + 1}. {q.title}</div>
                       <div className="text-xs text-gray-500 truncate">
-                        {q.subjects?.subject_name} (ชั้น {formatGradeRoom(q.subjects?.grade_level, q.subjects?.room)}) · {q.num_questions} ข้อ
+                        {subjectWithClass(q.subjects)} · {termLabel(q.subjects)} · {q.num_questions} ข้อ
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0 ml-3">

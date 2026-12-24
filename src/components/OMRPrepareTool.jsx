@@ -18,6 +18,9 @@ import { HALF_LANDSCAPE_PAGE_W, HALF_LANDSCAPE_PAGE_H, drawSheet, choiceLetters,
 import { supabase } from '../lib/supabaseClient';
 import { updateAnswerKeyAndRegrade, createQuiz, getQuizWithAnswerKey, listQuizzesForSubject, listMyQuizzes, listScanResultsForQuiz, deleteScanResult, deleteQuiz, getScanPhotoUrl, copyOmrQuiz } from '../lib/omr-db';
 import ConfirmDialog from './ConfirmDialog';
+import SubjectOptions from './SubjectOptions';
+import TermSection from './TermSection';
+import { groupByTerm, subjectWithClass } from '../lib/subject-term';
 import { formatStudentName } from '../lib/student-name';
 import { formatGradeRoom } from '../lib/format';
 import { excludeInactiveStudents } from '../lib/exam-db';
@@ -34,7 +37,7 @@ function keySignature(answerKey, numQuestions) {
 function groupQuizzesBySubject(quizzes) {
   const groups = new Map();
   for (const q of quizzes) {
-    const key = `${q.subjects?.subject_name} (ชั้น ${formatGradeRoom(q.subjects?.grade_level, q.subjects?.room)})`;
+    const key = subjectWithClass(q.subjects);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(q);
   }
@@ -268,7 +271,7 @@ export default function OMRPrepareTool() {
       if (!user) return;
       const { data, error } = await supabase
         .from('subjects')
-        .select('id, subject_name, subject_code, grade_level, room')
+        .select('id, subject_name, subject_code, grade_level, room, academic_year, semester')
         .eq('user_id', user.id)
         .order('created_at', { ascending: false });
       if (!error) setSubjects(data || []);
@@ -671,14 +674,18 @@ export default function OMRPrepareTool() {
           <div className="text-sm text-gray-500">ยังไม่มีชุดข้อสอบในระบบ — เลือกวิชาด้านล่างเพื่อเริ่มสร้างชุดแรก</div>
         )}
         {allQuizzes.length > 0 && (
-          <div className="max-h-72 overflow-y-auto -mx-5 px-5">
-            {groupQuizzesBySubject(allQuizzes).map(group => {
-              const expanded = expandedQuizGroups.has(group.name);
+          <div className="max-h-72 overflow-y-auto -mx-5 px-5 space-y-2">
+            {groupByTerm(allQuizzes, q => q.subjects).map((termGroup, termIndex) => (
+            <TermSection key={termGroup.key} label={termGroup.label} count={`${termGroup.items.length} ชุด`} defaultOpen={termIndex === 0}>
+            <div className="py-2">
+            {groupQuizzesBySubject(termGroup.items).map(group => {
+              const groupKey = `${termGroup.key}|${group.name}`;
+              const expanded = expandedQuizGroups.has(groupKey);
               return (
                 <div key={group.name}>
                   <button
                     type="button"
-                    onClick={() => toggleQuizGroup(group.name)}
+                    onClick={() => toggleQuizGroup(groupKey)}
                     className="w-full flex items-center gap-2 pt-3 pb-1.5 first:pt-0 text-left"
                   >
                     <ChevronDownIcon className={"h-3.5 w-3.5 text-gray-400 shrink-0 transition-transform " + (expanded ? '' : '-rotate-90')} />
@@ -710,6 +717,9 @@ export default function OMRPrepareTool() {
                 </div>
               );
             })}
+            </div>
+            </TermSection>
+            ))}
           </div>
         )}
       </div>
@@ -737,9 +747,7 @@ export default function OMRPrepareTool() {
             <label className={label}>วิชา</label>
             <select className={inputCls} value={subjectId} onChange={e => setSubjectId(e.target.value)}>
               <option value="">— เลือกวิชา —</option>
-              {subjects.map(s => (
-                <option key={s.id} value={s.id}>{s.subject_code} {s.subject_name} (ชั้น {formatGradeRoom(s.grade_level, s.room)})</option>
-              ))}
+              <SubjectOptions subjects={subjects} />
             </select>
           </div>
           {subjectId && (
@@ -1083,9 +1091,7 @@ function CopyQuizDialog({ open, initial, subjectOptions, onCancel, onConfirm, su
             <label className={labelCls}>วิชา/ห้องปลายทาง</label>
             <select className={inputCls} value={form.targetSubjectId} onChange={e => update('targetSubjectId', e.target.value)}>
               <option value="">— เลือกวิชา/ห้อง —</option>
-              {subjectOptions.map(s => (
-                <option key={s.id} value={s.id}>{s.subject_name} (ชั้น {formatGradeRoom(s.grade_level, s.room)})</option>
-              ))}
+              <SubjectOptions subjects={subjectOptions} />
             </select>
             {subjectOptions.length === 0 && (
               <div className="text-xs text-amber-600 mt-0.5">ยังไม่มีวิชาอื่นให้เลือกคัดลอกไป</div>

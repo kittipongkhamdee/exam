@@ -270,7 +270,7 @@ export async function listMyQuizzes(supabase) {
     .from('omr_quizzes')
     .select(`
       id, subject_id, title, num_questions, num_choices, id_digits, choice_scheme, created_at, set_code,
-      subjects!inner ( subject_name, subject_code, grade_level, room )
+      subjects!inner ( subject_name, subject_code, grade_level, room, academic_year, semester )
     `)
     .eq('subjects.user_id', user?.id ?? '')
     .order('created_at', { ascending: false });
@@ -295,7 +295,7 @@ export async function listAllQuizzes(supabase) {
     .from('omr_quizzes')
     .select(`
       id, title, num_questions, num_choices, created_at,
-      subjects ( subject_name, grade_level, room, user_id )
+      subjects ( subject_name, subject_code, grade_level, room, academic_year, semester, user_id )
     `)
     .order('created_at', { ascending: false });
   if (error) throw error;
@@ -474,7 +474,7 @@ export async function listAllScanPhotos(supabase) {
     .select(`
       id, photo_path, total_correct, score, scanned_at,
       students ( student_code, student_name, prefix ),
-      omr_quizzes ( title, subjects ( subject_name, grade_level, room ) ),
+      omr_quizzes ( title, subjects ( subject_name, subject_code, grade_level, room, academic_year, semester ) ),
       profiles ( full_name )
     `)
     .not('photo_path', 'is', null)
@@ -539,6 +539,53 @@ export async function deleteScanPhoto(supabase, resultId, photoPath) {
 }
 
 /**
+ * Builds the 0/1 matrix analyzeItems() expects (one row per question, one
+ * column per student) from a quiz's answer key and raw scan rows. Shared by
+ * getItemAnalysisForQuiz below and the คลังข้อสอบ star ratings
+ * (getBankQuestionQualityStats in exam-db.js), so both score a sheet alike.
+ * @param {number} numItems
+ * @param {Array<{ question_number: number, correct_choices: number[] }>} keyRows
+ * @param {Array<{ student_id: string, scanned_at: string, responses: any[] }>} results
+ * @returns {number[][]}
+ */
+export function buildScanItemMatrix(numItems, keyRows, results) {
+  // question_number is stored 1-based in this column, but a scan result's
+  // responses[].question is 0-based (the omr-core/UI convention — see
+  // OMRReportTool's own qIndex-vs-resp.question comparison) — reindex the
+  // key to 0-based here so both sides line up on the same axis below.
+  const correctByIndex = new Map((keyRows || []).map(k => [k.question_number - 1, new Set(k.correct_choices || [])]));
+
+  // A rescan (OMRScanTool's "สแกนซ้ำ") inserts a new row rather than
+  // overwriting the old one (see saveScanResult/listScanResultsForQuiz's
+  // own comment), so a student scanned twice would otherwise be counted as
+  // two different students here — silently skewing p/r/KR-20. Keep only
+  // each student's most recent scan, matching what the report/roster
+  // views already show as "the" result for that student.
+  const latestByStudent = new Map();
+  for (const result of results || []) {
+    if (!result.student_id) continue;
+    const existing = latestByStudent.get(result.student_id);
+    if (!existing || new Date(result.scanned_at) > new Date(existing.scanned_at)) {
+      latestByStudent.set(result.student_id, result);
+    }
+  }
+
+  const itemMatrix = Array.from({ length: numItems }, () => []);
+
+  for (const result of latestByStudent.values()) {
+    const byIndex = new Map((result.responses || []).map(r => [r.question, r]));
+    for (let qi = 0; qi < numItems; qi++) {
+      const resp = byIndex.get(qi);
+      const correctSet = correctByIndex.get(qi);
+      const correct = resp && !resp.blank && !resp.ambiguous && correctSet?.has(resp.choice) ? 1 : 0;
+      itemMatrix[qi].push(correct);
+    }
+  }
+
+  return itemMatrix;
+}
+
+/**
  * Classroom item-analysis (ค่าความยาก/อำนาจจำแนก/KR-20) for a quiz's
  * scanned results — one row per question_number, built by matching each
  * scan's responses against omr_answer_keys.correct_choices (a response
@@ -561,11 +608,6 @@ export async function getItemAnalysisForQuiz(supabase, quizId) {
     .select('question_number, correct_choices')
     .eq('quiz_id', quizId);
   if (keyErr) throw keyErr;
-  // question_number is stored 1-based in this column, but a scan result's
-  // responses[].question is 0-based (the omr-core/UI convention — see
-  // OMRReportTool's own qIndex-vs-resp.question comparison) — reindex the
-  // key to 0-based here so both sides line up on the same axis below.
-  const correctByIndex = new Map((keyRows || []).map(k => [k.question_number - 1, new Set(k.correct_choices || [])]));
 
   const { data: results, error: resErr } = await supabase
     .from('omr_scan_results')
@@ -573,34 +615,8 @@ export async function getItemAnalysisForQuiz(supabase, quizId) {
     .eq('quiz_id', quizId);
   if (resErr) throw resErr;
 
-  // A rescan (OMRScanTool's "สแกนซ้ำ") inserts a new row rather than
-  // overwriting the old one (see saveScanResult/listScanResultsForQuiz's
-  // own comment), so a student scanned twice would otherwise be counted as
-  // two different students here — silently skewing p/r/KR-20. Keep only
-  // each student's most recent scan, matching what the report/roster
-  // views already show as "the" result for that student.
-  const latestByStudent = new Map();
-  for (const result of results || []) {
-    if (!result.student_id) continue;
-    const existing = latestByStudent.get(result.student_id);
-    if (!existing || new Date(result.scanned_at) > new Date(existing.scanned_at)) {
-      latestByStudent.set(result.student_id, result);
-    }
-  }
-
   const numItems = quiz.num_questions;
-  const itemMatrix = Array.from({ length: numItems }, () => []);
-
-  for (const result of latestByStudent.values()) {
-    const byIndex = new Map((result.responses || []).map(r => [r.question, r]));
-    for (let qi = 0; qi < numItems; qi++) {
-      const resp = byIndex.get(qi);
-      const correctSet = correctByIndex.get(qi);
-      const correct = resp && !resp.blank && !resp.ambiguous && correctSet?.has(resp.choice) ? 1 : 0;
-      itemMatrix[qi].push(correct);
-    }
-  }
-
+  const itemMatrix = buildScanItemMatrix(numItems, keyRows, results);
   const questionNumbers = Array.from({ length: numItems }, (_, i) => i + 1);
 
   return { questionNumbers, ...analyzeItems(itemMatrix) };

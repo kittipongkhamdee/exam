@@ -20,7 +20,10 @@ import { listMyExamSets, listMyExamRounds, saveExamRound, deleteExamRound, gener
 import { getConfigValue } from '../lib/config-db';
 import { qrSvgPath } from '../lib/qr';
 import { formatGradeRoom, formatThaiDateTime, toBangkokInputValue, fromBangkokInputValue } from '../lib/format';
+import { groupByTerm, subjectWithClass } from '../lib/subject-term';
 import ConfirmDialog from './ConfirmDialog';
+import { TermOptions } from './SubjectOptions';
+import TermSection from './TermSection';
 
 function QrCode({ value, className }) {
   const { d, size } = useMemo(() => qrSvgPath(value), [value]);
@@ -211,7 +214,7 @@ function groupBySubject(rounds) {
   const groups = new Map();
   for (const r of rounds) {
     const subj = r.online_exam_sets?.subjects;
-    const key = `${r.online_exam_sets?.title || ''} — ${subj?.subject_name} (ชั้น ${formatGradeRoom(subj?.grade_level, subj?.room)})`;
+    const key = `${r.online_exam_sets?.title || ''} — ${subjectWithClass(subj)}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(r);
   }
@@ -230,7 +233,7 @@ function groupRoundsByGrade(rounds) {
     if (!grades.has(gradeKey)) {
       grades.set(gradeKey, { gradeLevel: gradeKey, name: gradeKey ? `ชั้น ม.${gradeKey}` : 'ไม่ระบุชั้น', subjects: new Map() });
     }
-    const subjectName = `${subj?.subject_name || ''} (ชั้น ${formatGradeRoom(subj?.grade_level, subj?.room)})`;
+    const subjectName = subjectWithClass(subj);
     const subjects = grades.get(gradeKey).subjects;
     if (!subjects.has(subjectName)) subjects.set(subjectName, { name: subjectName, rows: [] });
     subjects.get(subjectName).rows.push(r);
@@ -438,11 +441,10 @@ export default function ExamScheduleTool() {
                 <label className={label}>ชุดข้อสอบ</label>
                 <select className={inputCls} value={examSetId} onChange={e => setExamSetId(e.target.value)}>
                   <option value="">— เลือกชุดข้อสอบ —</option>
-                  {examSets.map(s => (
-                    <option key={s.id} value={s.id}>
-                      {s.title} — {s.subjects?.subject_name} (ชั้น {formatGradeRoom(s.subjects?.grade_level, s.subjects?.room)}) · {s.question_count} ข้อ
-                    </option>
-                  ))}
+                  <TermOptions
+                    items={examSets} getSubject={s => s.subjects}
+                    getLabel={s => `${s.title} — ${subjectWithClass(s.subjects)} · ${s.question_count} ข้อ`}
+                  />
                 </select>
               </div>
               <div className={field}>
@@ -589,8 +591,15 @@ export default function ExamScheduleTool() {
         {roundsLoading && <div className="text-sm text-gray-500">กำลังโหลด...</div>}
         {!roundsLoading && rounds.length === 0 && <div className="text-sm text-gray-500">ยังไม่มีรอบสอบ</div>}
         {rounds.length > 0 && (
-          <div className="space-y-6">
-            {groupRoundsByGrade(rounds).map(gradeGroup => (
+          <div className="space-y-3">
+            {/* A term with a รอบสอบ still open or upcoming starts expanded too. */}
+            {groupByTerm(rounds, r => r.online_exam_sets?.subjects).map((termGroup, termIndex) => (
+            <TermSection
+              key={termGroup.key} label={termGroup.label} count={`${termGroup.items.length} รอบ`}
+              defaultOpen={termIndex === 0 || termGroup.items.some(r => !computeStatus(r).closed)}
+            >
+            <div className="space-y-6 mt-3">
+            {groupRoundsByGrade(termGroup.items).map(gradeGroup => (
               <div key={gradeGroup.name}>
                 <div className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">{gradeGroup.name}</div>
                 <div className="space-y-4">
@@ -654,6 +663,9 @@ export default function ExamScheduleTool() {
                   ))}
                 </div>
               </div>
+            ))}
+            </div>
+            </TermSection>
             ))}
           </div>
         )}

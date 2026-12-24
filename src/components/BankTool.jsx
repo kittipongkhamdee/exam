@@ -141,7 +141,7 @@ function DownloadIcon(props) {
 const SOURCE_LABEL = { ai: 'AI สร้าง', manual: 'ครูสร้างเอง' };
 
 // 1-5 star rating computed automatically from the question's pooled
-// difficulty/discrimination across every รอบสอบ it's been used in (see
+// difficulty/discrimination across every รอบสอบ and scanned paper sheet it's been used in (see
 // getBankQuestionQualityStats/starRatingFromStats) — nothing here is
 // teacher-editable, it just visualizes the number the backend computed.
 function StarRating({ stars }) {
@@ -1241,11 +1241,14 @@ export default function BankTool() {
                                 </button>
                               </div>
                             )}
-                            {qualityStats[q.id] && (qualityStats[q.id].stars !== null || qualityStats[q.id].usageCount > 0) && (
+                            {qualityStats[q.id] && (qualityStats[q.id].stars !== null || qualityStats[q.id].usageCount > 0 || qualityStats[q.id].paperCount > 0) && (
                               <div className="mt-1 flex items-center gap-2 flex-wrap">
                                 {qualityStats[q.id].stars !== null && <StarRating stars={qualityStats[q.id].stars} />}
                                 {qualityStats[q.id].usageCount > 0 && (
                                   <span className={pill + ' bg-sky-50 text-sky-700'}>ใช้ไปแล้ว {qualityStats[q.id].usageCount} รอบสอบ</span>
+                                )}
+                                {qualityStats[q.id].paperCount > 0 && (
+                                  <span className={pill + ' bg-violet-50 text-violet-700'}>สแกนกระดาษแล้ว {qualityStats[q.id].paperCount} ชุด</span>
                                 )}
                               </div>
                             )}

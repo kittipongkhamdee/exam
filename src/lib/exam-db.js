@@ -57,7 +57,7 @@
 // pattern: a top-level function call, never invoked from inside one of
 // these tables' own policies), not raw table RLS.
 
-import { createQuiz, deleteQuiz } from './omr-db';
+import { createQuiz, deleteQuiz, buildScanItemMatrix } from './omr-db';
 import { analyzeItems, starRatingFromStats } from './item-analysis';
 import { formatStudentName } from './student-name';
 import { saveBankQuestions } from './bank-db';
@@ -1113,12 +1113,15 @@ export async function getItemAnalysisForRound(supabase, roundId) {
  * difficulty/discrimination pooled — sample-size-weighted — across every
  * รอบสอบ that administered it and had ≥2 submitted attempts (the same
  * minimum ItemAnalysisTable itself requires before showing a verdict).
+ * Scanned paper sheets (OMR) printed from a ชุดข้อสอบ are pooled in the same
+ * way — see collectPaperItemStats; paperCount is how many such sheets
+ * counted, separate from usageCount (online รอบสอบ only).
  * RLS on every table queried here already scopes rows to the caller's own
  * subjects (or admin), so this never needs an explicit teacher filter —
  * same reasoning as getItemAnalysisForRound above.
  * @param {import('@supabase/supabase-js').SupabaseClient} supabase
  * @param {string[]} questionIds
- * @returns {Promise<Record<string, { usageCount: number, sampleN: number, avgP: number|null, avgR: number|null, stars: number|null }>>}
+ * @returns {Promise<Record<string, { usageCount: number, paperCount: number, sampleN: number, avgP: number|null, avgR: number|null, stars: number|null }>>}
  */
 // PostgREST encodes `.in('col', ids)` as a comma-joined literal in the
 // query string — a bank/history large enough (hundreds+ of question,
@@ -1140,9 +1143,92 @@ async function selectInChunks(ids, runChunk) {
   return rows;
 }
 
+// Pages past PostgREST's per-request row cap (1000 by default), so a teacher
+// with many classes' worth of scans never gets a silently cut-off sample.
+const PAGE_SIZE = 1000;
+async function selectAllInChunks(ids, buildQuery) {
+  const rows = [];
+  for (const chunk of chunkIds(ids)) {
+    for (let from = 0; ; ) {
+      const { data, error } = await buildQuery(chunk).order('id').range(from, from + PAGE_SIZE - 1);
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      rows.push(...data);
+      from += data.length;
+      if (data.length < PAGE_SIZE) break;
+    }
+  }
+  return rows;
+}
+
+// Item analysis of every scanned sheet printed from the given ชุดข้อสอบ.
+// A sheet is found through its set's printed_quiz_id, or — for one left
+// behind when the set was re-printed after scanning (see
+// syncPrintedOmrQuiz) — through the set_code printed on it.
+//
+// omr_answer_keys doesn't record which bank question each row came from, so
+// rows are matched by position, and only when the whole sheet still agrees
+// with the set: same question count, and every position's key accepts that
+// bank question's correct_choice. A set reordered or changed after printing
+// fails that check and is skipped rather than crediting the wrong question.
+// (A swap between questions with the same answer letter can still pass.)
+async function collectPaperItemStats(supabase, setIds) {
+  const sets = await selectAllInChunks(setIds, chunk =>
+    supabase.from('online_exam_sets')
+      .select('id, subject_id, set_code, printed_quiz_id, online_exam_set_questions ( seq, bank_question_id, bank_questions ( correct_choice ) )')
+      .in('id', chunk)
+  );
+  const setByQuizId = new Map();
+  const setByCode = new Map();
+  for (const s of sets) {
+    if (s.printed_quiz_id) setByQuizId.set(s.printed_quiz_id, s);
+    if (s.set_code != null) setByCode.set(`${s.subject_id}:${s.set_code}`, s);
+  }
+
+  const quizCols = 'id, subject_id, set_code, num_questions, omr_answer_keys ( question_number, correct_choices )';
+  const linked = await selectAllInChunks([...setByQuizId.keys()], chunk =>
+    supabase.from('omr_quizzes').select(quizCols).in('id', chunk)
+  );
+  const coded = await selectAllInChunks([...new Set([...setByCode.values()].map(s => s.set_code))], chunk =>
+    supabase.from('omr_quizzes').select(quizCols).in('set_code', chunk)
+  );
+
+  const matched = new Map(); // quiz id -> { quiz, qids }
+  for (const quiz of [...linked, ...coded]) {
+    if (matched.has(quiz.id)) continue;
+    const set = setByQuizId.get(quiz.id) || setByCode.get(`${quiz.subject_id}:${quiz.set_code}`);
+    if (!set) continue;
+    const questions = [...(set.online_exam_set_questions || [])].sort((a, b) => a.seq - b.seq);
+    if (questions.length === 0 || questions.length !== quiz.num_questions) continue;
+    const keyByNumber = new Map((quiz.omr_answer_keys || []).map(k => [k.question_number, k.correct_choices || []]));
+    const sameKey = questions.every((q, i) =>
+      q.bank_questions && keyByNumber.get(i + 1)?.includes(q.bank_questions.correct_choice)
+    );
+    if (sameKey) matched.set(quiz.id, { quiz, qids: questions.map(q => q.bank_question_id) });
+  }
+  if (matched.size === 0) return [];
+
+  const scans = await selectAllInChunks([...matched.keys()], chunk =>
+    supabase.from('omr_scan_results').select('id, quiz_id, student_id, scanned_at, responses').in('quiz_id', chunk)
+  );
+  const scansByQuiz = new Map();
+  for (const scan of scans) {
+    if (!scansByQuiz.has(scan.quiz_id)) scansByQuiz.set(scan.quiz_id, []);
+    scansByQuiz.get(scan.quiz_id).push(scan);
+  }
+
+  const out = [];
+  for (const { quiz, qids } of matched.values()) {
+    const itemMatrix = buildScanItemMatrix(quiz.num_questions, quiz.omr_answer_keys, scansByQuiz.get(quiz.id));
+    const n = itemMatrix[0].length;
+    if (n >= 2) out.push({ qids, n, items: analyzeItems(itemMatrix).items });
+  }
+  return out;
+}
+
 export async function getBankQuestionQualityStats(supabase, questionIds) {
   const stats = {};
-  for (const qid of questionIds) stats[qid] = { usageCount: 0, sampleN: 0, avgP: null, avgR: null, stars: null };
+  for (const qid of questionIds) stats[qid] = { usageCount: 0, paperCount: 0, sampleN: 0, avgP: null, avgR: null, stars: null };
   if (!questionIds || questionIds.length === 0) return stats;
 
   const setQs = await selectInChunks(questionIds, chunk =>
@@ -1172,7 +1258,25 @@ export async function getBankQuestionQualityStats(supabase, questionIds) {
     for (const sid of setIds) count += (roundsBySet.get(sid) || []).length;
     stats[qid].usageCount = count;
   }
-  if (!rounds || rounds.length === 0) return stats;
+
+  const targetSet = new Set(questionIds);
+  const accum = new Map();
+  const addToAccum = (qids, items, n) => {
+    qids.forEach((qid, i) => {
+      if (!targetSet.has(qid)) return;
+      if (!accum.has(qid)) accum.set(qid, { n: 0, sumPN: 0, pWeight: 0, sumRN: 0, rWeight: 0 });
+      const acc = accum.get(qid);
+      const it = items[i];
+      acc.n += n;
+      if (it.p !== null) { acc.sumPN += it.p * n; acc.pWeight += n; }
+      if (it.r !== null) { acc.sumRN += it.r * n; acc.rWeight += n; }
+    });
+  };
+
+  for (const { qids, items, n } of await collectPaperItemStats(supabase, [...allSetIds])) {
+    addToAccum(qids, items, n);
+    for (const qid of qids) if (targetSet.has(qid)) stats[qid].paperCount++;
+  }
 
   const roundIds = rounds.map(r => r.id);
   const attempts = await selectInChunks(roundIds, chunk =>
@@ -1186,7 +1290,6 @@ export async function getBankQuestionQualityStats(supabase, questionIds) {
   }
 
   const qualifyingRounds = rounds.filter(r => (attemptsByRound.get(r.id)?.length || 0) >= 2);
-  if (qualifyingRounds.length === 0) return stats;
 
   const qualifyingSetIds = [...new Set(qualifyingRounds.map(r => r.exam_set_id))];
   const allSetQs = await selectInChunks(qualifyingSetIds, chunk =>
@@ -1210,31 +1313,19 @@ export async function getBankQuestionQualityStats(supabase, questionIds) {
     byAttemptThenQuestion.get(a.attempt_id).set(a.bank_question_id, a.is_correct ? 1 : 0);
   }
 
-  const targetSet = new Set(questionIds);
-  const accum = new Map();
-
   for (const round of qualifyingRounds) {
     const qids = questionsBySet.get(round.exam_set_id) || [];
     const attemptIds = attemptsByRound.get(round.id) || [];
     const itemMatrix = qids.map(qid => attemptIds.map(aid => byAttemptThenQuestion.get(aid)?.get(qid) ?? 0));
     const { items } = analyzeItems(itemMatrix);
-    const n = attemptIds.length;
-    qids.forEach((qid, i) => {
-      if (!targetSet.has(qid)) return;
-      if (!accum.has(qid)) accum.set(qid, { n: 0, sumPN: 0, pWeight: 0, sumRN: 0, rWeight: 0 });
-      const acc = accum.get(qid);
-      const it = items[i];
-      acc.n += n;
-      if (it.p !== null) { acc.sumPN += it.p * n; acc.pWeight += n; }
-      if (it.r !== null) { acc.sumRN += it.r * n; acc.rWeight += n; }
-    });
+    addToAccum(qids, items, attemptIds.length);
   }
 
   for (const [qid, acc] of accum) {
     const avgP = acc.pWeight > 0 ? acc.sumPN / acc.pWeight : null;
     const avgR = acc.rWeight > 0 ? acc.sumRN / acc.rWeight : null;
     stats[qid] = {
-      usageCount: stats[qid].usageCount,
+      ...stats[qid],
       sampleN: acc.n,
       avgP,
       avgR,

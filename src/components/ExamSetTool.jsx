@@ -14,6 +14,8 @@ import { generateExamQuestionPaperPdf } from '../lib/exam-print';
 import { generateExamQuestionPaperDocx } from '../lib/exam-docx';
 import { getConfigValues } from '../lib/config-db';
 import { formatGradeRoom } from '../lib/format';
+import { termKey } from '../lib/subject-term';
+import SubjectOptions from './SubjectOptions';
 import ConfirmDialog from './ConfirmDialog';
 
 function defaultInstructions(numQuestions, totalScore) {
@@ -173,9 +175,7 @@ function CopyExamSetDialog({ open, initial, subjectOptions, onCancel, onConfirm,
             <label className={labelCls}>วิชา/ห้องปลายทาง</label>
             <select className={inputCls} value={form.targetSubjectId} onChange={e => update('targetSubjectId', e.target.value)}>
               <option value="">— เลือกวิชา/ห้อง —</option>
-              {subjectOptions.map(s => (
-                <option key={s.id} value={s.id}>{s.subject_name} (ชั้น {formatGradeRoom(s.grade_level, s.room)})</option>
-              ))}
+              <SubjectOptions subjects={subjectOptions} />
             </select>
             {subjectOptions.length === 0 && (
               <div className="text-xs text-amber-600 mt-0.5">ยังไม่มีวิชาอื่นให้เลือกคัดลอกไป</div>
@@ -698,7 +698,7 @@ export default function ExamSetTool() {
   // no code set (legacy data) matches nothing, since there's no reliable
   // signal it's "the same course" otherwise.
   const sameCodeRooms = selectedSubject?.subject_code
-    ? subjects.filter(s => s.id !== subjectId && s.subject_code === selectedSubject.subject_code && s.grade_level === selectedSubject.grade_level)
+    ? subjects.filter(s => s.id !== subjectId && s.subject_code === selectedSubject.subject_code && s.grade_level === selectedSubject.grade_level && termKey(s) === termKey(selectedSubject))
     : [];
   const allTargetRoomsSelected = sameCodeRooms.length > 0 && sameCodeRooms.every(s => targetRoomIds.includes(s.id));
 
@@ -963,9 +963,7 @@ export default function ExamSetTool() {
             <label className={label}>วิชา</label>
             <select className={inputCls} value={subjectId} onChange={e => { setSubjectId(e.target.value); setSelectedIds([]); setTargetRoomIds([]); setPickerTab('bank'); }}>
               <option value="">— เลือกวิชา —</option>
-              {subjects.map(s => (
-                <option key={s.id} value={s.id}>{s.subject_name} (ชั้น {formatGradeRoom(s.grade_level, s.room)})</option>
-              ))}
+              <SubjectOptions subjects={subjects} />
             </select>
           </div>
           <div className={field + ' flex-1 min-w-[200px]'}>

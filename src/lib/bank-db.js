@@ -75,7 +75,7 @@ export async function listMySubjects(supabase) {
   const { data: { user } } = await supabase.auth.getUser();
   const { data, error } = await supabase
     .from('subjects')
-    .select('id, subject_name, subject_code, subject_group, subject_type, grade_level, room')
+    .select('id, subject_name, subject_code, subject_group, subject_type, grade_level, room, academic_year, semester')
     .eq('user_id', user?.id ?? '')
     .order('grade_level', { ascending: true })
     .order('room', { ascending: true });
@@ -181,7 +181,7 @@ export async function listMyBankQuestions(supabase, opts = {}) {
     .from('bank_questions')
     .select(`
       id, subject_id, indicator_id, difficulty, num_choices, question_text, choices, correct_choice, explanation, source, image_path, created_at, group_id,
-      subjects!inner ( subject_name, subject_code, grade_level, room, user_id ),
+      subjects!inner ( subject_name, subject_code, grade_level, room, academic_year, semester, user_id ),
       indicators ( indicator_code, indicator_text ),
       bank_question_groups ( label )
     `)

@@ -17,7 +17,9 @@ import { listMySubjects, listIndicatorsForSubject, listEvalPlanUnitsForSubject, 
 import { getBankQuestionQualityStats } from '../lib/exam-db';
 import { downloadBankQuestionTemplate, parseBankQuestionCsv } from '../lib/bank-import';
 import { formatGradeRoom } from '../lib/format';
+import { compareTermDesc, subjectTitle, termKey, termLabel } from '../lib/subject-term';
 import ConfirmDialog from './ConfirmDialog';
+import SubjectOptions from './SubjectOptions';
 
 const DIFFICULTIES = [
   { value: 'easy', label: 'ง่าย' },
@@ -166,7 +168,7 @@ function useExpandedGroups() {
   return [expanded, toggle];
 }
 
-// Groups by subject+grade only (not room) — every ห้อง teaching the same
+// Groups by subject+grade+term (not room) — every ห้อง teaching the same
 // วิชา+ชั้น shares one คลัง, matching how AI generation and the "จัดข้อสอบ"
 // question picker already pool bank_questions across sibling ห้อง (same
 // subject_code; see listMyBankQuestions/ExamSetTool's own pooling). A
@@ -175,14 +177,13 @@ function useExpandedGroups() {
 function groupBySubject(items) {
   const groups = new Map();
   for (const item of items) {
-    const key = item.subjects?.subject_code
-      ? `${item.subjects.subject_code}__${item.subjects?.grade_level}`
-      : `${item.subjects?.subject_name}__${item.subjects?.grade_level}`;
-    if (!groups.has(key)) groups.set(key, { name: `${item.subjects?.subject_name} (ชั้น ม.${item.subjects?.grade_level})`, rows: [] });
+    const s = item.subjects;
+    const key = `${s?.subject_code || s?.subject_name}__${s?.grade_level}__${termKey(s)}`;
+    if (!groups.has(key)) groups.set(key, { key, subject: s, name: `${subjectTitle(s)} (ชั้น ม.${s?.grade_level}) · ${termLabel(s)}`, rows: [] });
     groups.get(key).rows.push(item);
   }
   return [...groups.values()]
-    .sort((a, b) => a.name.localeCompare(b.name, 'th', { numeric: true }));
+    .sort((a, b) => compareTermDesc(a.subject, b.subject) || a.name.localeCompare(b.name, 'th', { numeric: true }));
 }
 
 // Image upload/preview/remove control shown only on manual (source:
@@ -314,21 +315,16 @@ export default function BankTool() {
   // option — this is the deduped list of options, plus each option's member
   // room ids so the dropdown's own value can pick a representative room
   // while the room checklist below still offers every sibling room.
-  const subjectDropdownOptions = (() => {
-    const seen = new Set();
-    const opts = [];
-    for (const s of subjects) {
-      const key = s.subject_code ? `${s.subject_code}|${s.grade_level}` : s.id;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const groupSize = s.subject_code ? subjects.filter(x => x.subject_code === s.subject_code && x.grade_level === s.grade_level).length : 1;
-      opts.push({
-        id: s.id,
-        label: groupSize > 1 ? `${s.subject_name} (ชั้น ม.${s.grade_level})` : `${s.subject_name} (ชั้น ${formatGradeRoom(s.grade_level, s.room)})`,
-      });
-    }
-    return opts;
-  })();
+  // Terms stay separate too: the same subject_code comes back every year.
+  const sameCourseTerm = (a, b) => a.subject_code === b.subject_code && a.grade_level === b.grade_level && termKey(a) === termKey(b);
+  const subjectDropdownOptions = subjects.filter((s, i) =>
+    !s.subject_code || subjects.findIndex(x => sameCourseTerm(x, s)) === i
+  );
+  const subjectClassLabel = s => (
+    s.subject_code && subjects.filter(x => sameCourseTerm(x, s)).length > 1
+      ? `ม.${s.grade_level}`
+      : formatGradeRoom(s.grade_level, s.room)
+  );
 
   // Other rooms sharing subjectId's own subject_code AND grade_level — used
   // only to pool indicatorQuestionCounts below across every ห้อง teaching
@@ -791,9 +787,7 @@ export default function BankTool() {
             <label className={label}>วิชา</label>
             <select className={inputCls} value={subjectId} onChange={e => setSubjectId(e.target.value)}>
               <option value="">— เลือกวิชา —</option>
-              {subjectDropdownOptions.map(o => (
-                <option key={o.id} value={o.id}>{o.label}</option>
-              ))}
+              <SubjectOptions subjects={subjectDropdownOptions} getClassLabel={subjectClassLabel} />
             </select>
           </div>
           <div className={field}>
@@ -1065,7 +1059,7 @@ export default function BankTool() {
                 type="text"
                 value={bankSearch}
                 onChange={e => setBankSearch(e.target.value)}
-                placeholder="ค้นหาคำถาม, วิชา, ชั้น/ห้อง..."
+                placeholder="ค้นหาคำถาม, รหัส/ชื่อวิชา, ชั้น, ภาคเรียน..."
                 className={inputCls + ' w-full pl-9'}
               />
             </div>
@@ -1084,12 +1078,12 @@ export default function BankTool() {
                   return <div className="text-sm text-gray-500 py-2">ไม่พบข้อสอบที่ตรงกับคำค้นหา</div>;
                 }
                 return filteredGroups.map(group => {
-              const expanded = term ? true : expandedGroups.has(group.name);
+              const expanded = term ? true : expandedGroups.has(group.key);
               return (
-                <div key={group.name} className="border border-gray-200 rounded-lg overflow-hidden">
+                <div key={group.key} className="border border-gray-200 rounded-lg overflow-hidden">
                   <button
                     type="button"
-                    onClick={() => toggleGroup(group.name)}
+                    onClick={() => toggleGroup(group.key)}
                     className="w-full flex items-center gap-3 px-3 py-2.5 text-left bg-gray-50 hover:bg-gray-100 transition-colors"
                   >
                     <span className="shrink-0 h-7 w-7 rounded-md bg-indigo-100 text-indigo-600 flex items-center justify-center">

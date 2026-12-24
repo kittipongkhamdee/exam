@@ -34,6 +34,8 @@ import {
   getRoundMonitor, getRoomMonitor, listMonitorableRounds,
   proctorUnlockAttempt, proctorLockAttempt, openExamRound, cancelExamRoundStart, listProctorAssignmentsForDate,
 } from '../lib/exam-db';
+import { subjectWithClass } from '../lib/subject-term';
+import { TermOptions } from './SubjectOptions';
 import { getConfigValue } from '../lib/config-db';
 import { distanceMeters } from '../lib/geo';
 import { formatGradeRoom, formatThaiDateTime, formatThaiTime, escapeHtml } from '../lib/format';
@@ -643,11 +645,10 @@ export default function ExamMonitorTool() {
             ) : (
               <select className={inputCls} value={roundId} onChange={e => setRoundId(e.target.value)}>
                 <option value="">— เลือกรอบสอบ —</option>
-                {rounds.map(r => (
-                  <option key={r.id} value={r.id}>
-                    {r.online_exam_sets?.title} — {r.online_exam_sets?.subjects?.subject_name} (ชั้น {formatGradeRoom(r.online_exam_sets?.subjects?.grade_level, r.online_exam_sets?.subjects?.room)}) · {formatThaiDateTime(r.opens_at)}
-                  </option>
-                ))}
+                <TermOptions
+                  items={rounds} getSubject={r => r.online_exam_sets?.subjects}
+                  getLabel={r => `${r.online_exam_sets?.title} — ${subjectWithClass(r.online_exam_sets?.subjects)} · ${formatThaiDateTime(r.opens_at)}`}
+                />
               </select>
             )}
           </div>

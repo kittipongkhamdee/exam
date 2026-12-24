@@ -13,6 +13,8 @@ import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../lib/AuthContext';
 import { listMyExamRounds, listAllExamRoundsWithTeacher, getRoundReport, setRoundResultsVisible, getItemAnalysisForRound, resetExamAttempt } from '../lib/exam-db';
 import { formatGradeRoom, formatThaiDateTime, formatDuration } from '../lib/format';
+import { subjectWithClass } from '../lib/subject-term';
+import { TermOptions } from './SubjectOptions';
 import ItemAnalysisTable from './ItemAnalysisTable';
 import { exportItemAnalysisExcel, exportItemAnalysisPdf } from '../lib/item-analysis-export';
 import ConfirmDialog from './ConfirmDialog';
@@ -221,12 +223,11 @@ export default function ExamReportTool() {
           ) : (
             <select className={inputCls} value={roundId} onChange={e => setRoundId(e.target.value)}>
               <option value="">— เลือกรอบสอบ —</option>
-              {rounds.map(r => (
-                <option key={r.id} value={r.id}>
-                  {r.online_exam_sets?.title} — {r.online_exam_sets?.subjects?.subject_name} (ชั้น {formatGradeRoom(r.online_exam_sets?.subjects?.grade_level, r.online_exam_sets?.subjects?.room)}) · {formatThaiDateTime(r.opens_at)}
-                  {viewAllTeachers && ` · ครู ${r.teacherName || '(ไม่ระบุชื่อ)'}`}
-                </option>
-              ))}
+              <TermOptions
+                items={rounds} getSubject={r => r.online_exam_sets?.subjects}
+                getLabel={r => `${r.online_exam_sets?.title} — ${subjectWithClass(r.online_exam_sets?.subjects)} · ${formatThaiDateTime(r.opens_at)}`
+                  + (viewAllTeachers ? ` · ครู ${r.teacherName || '(ไม่ระบุชื่อ)'}` : '')}
+              />
             </select>
           )}
         </div>

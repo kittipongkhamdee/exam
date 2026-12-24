@@ -14,7 +14,7 @@ import { generateExamQuestionPaperPdf } from '../lib/exam-print';
 import { generateExamQuestionPaperDocx } from '../lib/exam-docx';
 import { getConfigValues } from '../lib/config-db';
 import { formatGradeRoom } from '../lib/format';
-import { groupByTerm, subjectTitle, termKey } from '../lib/subject-term';
+import { groupByTerm, subjectWithClass, termKey } from '../lib/subject-term';
 import SubjectOptions from './SubjectOptions';
 import TermSection from './TermSection';
 import ConfirmDialog from './ConfirmDialog';
@@ -353,7 +353,7 @@ function formatSchoolLine(cfg) {
 function groupBySubject(items) {
   const groups = new Map();
   for (const item of items) {
-    const name = `${subjectTitle(item.subjects)} (ชั้น ${formatGradeRoom(item.subjects?.grade_level, item.subjects?.room)})`;
+    const name = subjectWithClass(item.subjects);
     const key = `${termKey(item.subjects)}|${name}`;
     if (!groups.has(key)) groups.set(key, { key, name, gradeLevel: item.subjects?.grade_level, rows: [] });
     groups.get(key).rows.push(item);
@@ -385,12 +385,6 @@ function groupByGradeLevel(subjectGroups) {
     if (!b.gradeLevel) return -1;
     return Number(a.gradeLevel) - Number(b.gradeLevel);
   });
-}
-
-// Outermost level of the same list: one section per ภาคเรียน/ปีการศึกษา,
-// newest first, like the วิชา picker (SubjectOptions).
-function groupSetsByTerm(examSets) {
-  return groupByTerm(examSets.map(s => ({ ...s, academic_year: s.subjects?.academic_year, semester: s.subjects?.semester })));
 }
 
 export default function ExamSetTool() {
@@ -1332,7 +1326,7 @@ export default function ExamSetTool() {
         {!setsLoading && examSets.length === 0 && <div className="text-sm text-gray-500">ยังไม่มีชุดข้อสอบ</div>}
         {examSets.length > 0 && (
           <div className="space-y-3">
-            {groupSetsByTerm(examSets).map((termGroup, termIndex) => (
+            {groupByTerm(examSets, s => s.subjects).map((termGroup, termIndex) => (
               <TermSection key={termGroup.key} label={termGroup.label} count={`${termGroup.items.length} ชุด`} defaultOpen={termIndex === 0}>
                 <div className="space-y-5 mt-3">
                 {groupByGradeLevel(groupBySubject(termGroup.items)).map(gradeGroup => (

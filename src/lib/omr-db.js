@@ -270,7 +270,7 @@ export async function listMyQuizzes(supabase) {
     .from('omr_quizzes')
     .select(`
       id, subject_id, title, num_questions, num_choices, id_digits, choice_scheme, created_at, set_code,
-      subjects!inner ( subject_name, subject_code, grade_level, room )
+      subjects!inner ( subject_name, subject_code, grade_level, room, academic_year, semester )
     `)
     .eq('subjects.user_id', user?.id ?? '')
     .order('created_at', { ascending: false });
@@ -295,7 +295,7 @@ export async function listAllQuizzes(supabase) {
     .from('omr_quizzes')
     .select(`
       id, title, num_questions, num_choices, created_at,
-      subjects ( subject_name, grade_level, room, user_id )
+      subjects ( subject_name, subject_code, grade_level, room, academic_year, semester, user_id )
     `)
     .order('created_at', { ascending: false });
   if (error) throw error;
@@ -474,7 +474,7 @@ export async function listAllScanPhotos(supabase) {
     .select(`
       id, photo_path, total_correct, score, scanned_at,
       students ( student_code, student_name, prefix ),
-      omr_quizzes ( title, subjects ( subject_name, grade_level, room ) ),
+      omr_quizzes ( title, subjects ( subject_name, subject_code, grade_level, room, academic_year, semester ) ),
       profiles ( full_name )
     `)
     .not('photo_path', 'is', null)

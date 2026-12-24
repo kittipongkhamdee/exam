@@ -19,6 +19,8 @@ import { supabase } from '../lib/supabaseClient';
 import { updateAnswerKeyAndRegrade, createQuiz, getQuizWithAnswerKey, listQuizzesForSubject, listMyQuizzes, listScanResultsForQuiz, deleteScanResult, deleteQuiz, getScanPhotoUrl, copyOmrQuiz } from '../lib/omr-db';
 import ConfirmDialog from './ConfirmDialog';
 import SubjectOptions from './SubjectOptions';
+import TermSection from './TermSection';
+import { groupByTerm, subjectWithClass } from '../lib/subject-term';
 import { formatStudentName } from '../lib/student-name';
 import { formatGradeRoom } from '../lib/format';
 import { excludeInactiveStudents } from '../lib/exam-db';
@@ -35,7 +37,7 @@ function keySignature(answerKey, numQuestions) {
 function groupQuizzesBySubject(quizzes) {
   const groups = new Map();
   for (const q of quizzes) {
-    const key = `${q.subjects?.subject_name} (ชั้น ${formatGradeRoom(q.subjects?.grade_level, q.subjects?.room)})`;
+    const key = subjectWithClass(q.subjects);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(q);
   }
@@ -672,14 +674,18 @@ export default function OMRPrepareTool() {
           <div className="text-sm text-gray-500">ยังไม่มีชุดข้อสอบในระบบ — เลือกวิชาด้านล่างเพื่อเริ่มสร้างชุดแรก</div>
         )}
         {allQuizzes.length > 0 && (
-          <div className="max-h-72 overflow-y-auto -mx-5 px-5">
-            {groupQuizzesBySubject(allQuizzes).map(group => {
-              const expanded = expandedQuizGroups.has(group.name);
+          <div className="max-h-72 overflow-y-auto -mx-5 px-5 space-y-2">
+            {groupByTerm(allQuizzes, q => q.subjects).map((termGroup, termIndex) => (
+            <TermSection key={termGroup.key} label={termGroup.label} count={`${termGroup.items.length} ชุด`} defaultOpen={termIndex === 0}>
+            <div className="py-2">
+            {groupQuizzesBySubject(termGroup.items).map(group => {
+              const groupKey = `${termGroup.key}|${group.name}`;
+              const expanded = expandedQuizGroups.has(groupKey);
               return (
                 <div key={group.name}>
                   <button
                     type="button"
-                    onClick={() => toggleQuizGroup(group.name)}
+                    onClick={() => toggleQuizGroup(groupKey)}
                     className="w-full flex items-center gap-2 pt-3 pb-1.5 first:pt-0 text-left"
                   >
                     <ChevronDownIcon className={"h-3.5 w-3.5 text-gray-400 shrink-0 transition-transform " + (expanded ? '' : '-rotate-90')} />
@@ -711,6 +717,9 @@ export default function OMRPrepareTool() {
                 </div>
               );
             })}
+            </div>
+            </TermSection>
+            ))}
           </div>
         )}
       </div>

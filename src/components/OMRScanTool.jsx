@@ -26,6 +26,8 @@ import { getConfigValues } from '../lib/config-db';
 import { useAuth } from '../lib/AuthContext';
 import { formatStudentName } from '../lib/student-name';
 import { formatGradeRoom, formatThaiDateTime } from '../lib/format';
+import { groupByTerm, subjectWithClass, termLabel } from '../lib/subject-term';
+import TermSection from './TermSection';
 import { excludeInactiveStudents } from '../lib/exam-db';
 
 // Every quiz remembers the paper format it was printed with (omr_quizzes.paper_layout,
@@ -1018,7 +1020,7 @@ export default function OMRScanTool() {
     // Matching on the bare number (no zero-padding) so typing "7" finds
     // "รหัส 007" — same code printed top-right on that ชุดข้อสอบ's paper.
     const setCodeText = Number.isFinite(q.set_code) ? `${q.set_code} ${String(q.set_code).padStart(3, '0')}` : '';
-    const hay = `${q.title} ${q.subjects?.subject_name || ''} ${q.subjects?.subject_code || ''} ${setCodeText}`.toLowerCase();
+    const hay = `${q.title} ${q.subjects?.subject_name || ''} ${q.subjects?.subject_code || ''} ${termLabel(q.subjects)} ${setCodeText}`.toLowerCase();
     return hay.includes(quizFilter.trim().toLowerCase());
   });
 
@@ -1105,8 +1107,14 @@ export default function OMRScanTool() {
             ยังไม่มีชุดข้อสอบที่เตรียมไว้ — ไปที่หน้า <a href="/omr/prepare" className="text-indigo-600 font-semibold">เตรียมข้อสอบ</a> ก่อน
           </div>
         )}
-        <div className="space-y-2">
-          {filteredQuizzes.map((q, i) => (
+        <div className="space-y-3">
+          {groupByTerm(filteredQuizzes, q => q.subjects).map((termGroup, termIndex) => (
+          <TermSection
+            key={termGroup.key} label={termGroup.label} count={`${termGroup.items.length} ชุด`}
+            defaultOpen={termIndex === 0} forceOpen={!!quizFilter.trim() || !!gradeFilter}
+          >
+          <div className="space-y-2 mt-2">
+          {termGroup.items.map((q, i) => (
             <button
               key={q.id}
               onClick={() => handleSelectQuiz(q)}
@@ -1123,11 +1131,14 @@ export default function OMRScanTool() {
                   )}
                 </div>
                 <div className="text-sm text-gray-500 mt-0.5 truncate">
-                  {q.subjects?.subject_name} (ชั้น {formatGradeRoom(q.subjects?.grade_level, q.subjects?.room)}) · {q.num_questions} ข้อ
+                  {subjectWithClass(q.subjects)} · {q.num_questions} ข้อ
                 </div>
               </div>
               <ChevronRightIcon className="h-4 w-4 text-gray-300 shrink-0" />
             </button>
+          ))}
+          </div>
+          </TermSection>
           ))}
         </div>
       </div>

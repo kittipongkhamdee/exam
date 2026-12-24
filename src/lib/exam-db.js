@@ -344,7 +344,7 @@ export async function listMyExamRounds(supabase, opts = {}) {
     .from('online_exam_rounds')
     .select(`
       id, exam_set_id, pin, unlock_pin, opens_at, closes_at, duration_minutes, results_visible, auto_reveal_results, require_location, manual_start, started_by_teacher_at, schedule_type, created_at,
-      online_exam_sets ( title, subjects ( subject_name, subject_code, grade_level, room ) )
+      online_exam_sets ( title, subjects ( subject_name, subject_code, grade_level, room, academic_year, semester ) )
     `)
     .in('exam_set_id', examSetIds)
     .order('opens_at', { ascending: false });
@@ -691,7 +691,7 @@ export async function listMonitorableRounds(supabase) {
     .from('online_exam_rounds')
     .select(`
       id, opens_at, closes_at, schedule_type,
-      online_exam_sets ( title, subjects ( subject_name, grade_level, room ) )
+      online_exam_sets ( title, subjects ( subject_name, subject_code, grade_level, room, academic_year, semester ) )
     `)
     .order('opens_at', { ascending: false });
   if (error) throw error;
@@ -970,7 +970,7 @@ export async function listAllExamRoundsWithTeacher(supabase) {
     .from('online_exam_rounds')
     .select(`
       id, opens_at,
-      online_exam_sets ( title, subjects ( subject_name, grade_level, room, user_id ) )
+      online_exam_sets ( title, subjects ( subject_name, subject_code, grade_level, room, academic_year, semester, user_id ) )
     `)
     .order('opens_at', { ascending: false });
   if (error) throw error;

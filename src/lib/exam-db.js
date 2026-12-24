@@ -105,7 +105,7 @@ export async function listMyExamSets(supabase, opts = {}) {
     .from('online_exam_sets')
     .select(`
       id, subject_id, title, created_at, set_code, printed_quiz_id,
-      subjects!inner ( subject_name, subject_code, grade_level, room, user_id ),
+      subjects!inner ( subject_name, subject_code, grade_level, room, academic_year, semester, user_id ),
       online_exam_set_questions ( count ),
       omr_quizzes ( num_questions, omr_scan_results ( count ) )
     `)
@@ -1116,6 +1116,8 @@ export async function getItemAnalysisForRound(supabase, roundId) {
  * Scanned paper sheets (OMR) printed from a ชุดข้อสอบ are pooled in the same
  * way — see collectPaperItemStats; paperCount is how many such sheets
  * counted, separate from usageCount (online รอบสอบ only).
+ * Copies of a question in other ห้อง/ภาคเรียน count as the same question
+ * (see mapCopiesToOne): each gets the stats of all of them together.
  * RLS on every table queried here already scopes rows to the caller's own
  * subjects (or admin), so this never needs an explicit teacher filter —
  * same reasoning as getItemAnalysisForRound above.
@@ -1133,32 +1135,50 @@ function chunkIds(ids) {
   for (let i = 0; i < ids.length; i += IN_CHUNK_SIZE) out.push(ids.slice(i, i + IN_CHUNK_SIZE));
   return out;
 }
-async function selectInChunks(ids, runChunk) {
-  const rows = [];
-  for (const chunk of chunkIds(ids)) {
-    const { data, error } = await runChunk(chunk);
-    if (error) throw error;
-    if (data) rows.push(...data);
-  }
-  return rows;
-}
-
 // Pages past PostgREST's per-request row cap (1000 by default), so a teacher
 // with many classes' worth of scans never gets a silently cut-off sample.
 const PAGE_SIZE = 1000;
+async function selectAllPages(buildQuery) {
+  const rows = [];
+  for (;;) {
+    const { data, error } = await buildQuery().order('id').range(rows.length, rows.length + PAGE_SIZE - 1);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < PAGE_SIZE) return rows;
+  }
+}
 async function selectAllInChunks(ids, buildQuery) {
   const rows = [];
-  for (const chunk of chunkIds(ids)) {
-    for (let from = 0; ; ) {
-      const { data, error } = await buildQuery(chunk).order('id').range(from, from + PAGE_SIZE - 1);
-      if (error) throw error;
-      if (!data || data.length === 0) break;
-      rows.push(...data);
-      from += data.length;
-      if (data.length < PAGE_SIZE) break;
-    }
-  }
+  for (const chunk of chunkIds(ids)) rows.push(...await selectAllPages(() => buildQuery(chunk)));
   return rows;
+}
+
+// Copying a ชุดข้อสอบ to another ห้อง/ภาคเรียน (copyExamSetToSubject) inserts
+// new bank_questions rows, but to the teacher a copy is still the same
+// question. No column links the two, so they're recognised by content: same
+// text, choices (in order), correct choice and image. A copy that's been
+// reworded since is a different question and rates on its own.
+function questionFingerprint(q) {
+  return JSON.stringify([q.question_text?.trim(), q.choices, q.correct_choice, q.image_path || null]);
+}
+
+// Maps every one of the caller's bank question ids to one representative id
+// shared by all its copies.
+async function mapCopiesToOne(supabase) {
+  const { data: { user } } = await supabase.auth.getUser();
+  const rows = await selectAllPages(() =>
+    supabase.from('bank_questions')
+      .select('id, question_text, choices, correct_choice, image_path, subjects!inner ( user_id )')
+      .eq('subjects.user_id', user?.id ?? '')
+  );
+  const firstByContent = new Map();
+  const repById = new Map();
+  for (const q of rows) {
+    const fp = questionFingerprint(q);
+    if (!firstByContent.has(fp)) firstByContent.set(fp, q.id);
+    repById.set(q.id, firstByContent.get(fp));
+  }
+  return repById;
 }
 
 // Item analysis of every scanned sheet printed from the given ชุดข้อสอบ.
@@ -1227,24 +1247,33 @@ async function collectPaperItemStats(supabase, setIds) {
 }
 
 export async function getBankQuestionQualityStats(supabase, questionIds) {
-  const stats = {};
-  for (const qid of questionIds) stats[qid] = { usageCount: 0, paperCount: 0, sampleN: 0, avgP: null, avgR: null, stars: null };
-  if (!questionIds || questionIds.length === 0) return stats;
+  if (!questionIds || questionIds.length === 0) return {};
 
-  const setQs = await selectInChunks(questionIds, chunk =>
+  // Everything below is tallied per representative id, then handed back
+  // under each id that was asked for.
+  const repById = await mapCopiesToOne(supabase);
+  const repOf = id => repById.get(id) ?? id;
+  const stats = {};
+  for (const qid of questionIds) stats[repOf(qid)] = { usageCount: 0, paperCount: 0, sampleN: 0, avgP: null, avgR: null, stars: null };
+  const statsForAll = () => Object.fromEntries(questionIds.map(qid => [qid, stats[repOf(qid)]]));
+  const allCopyIds = new Set(questionIds);
+  for (const [id, rep] of repById) if (stats[rep]) allCopyIds.add(id);
+
+  const setQs = await selectAllInChunks([...allCopyIds], chunk =>
     supabase.from('online_exam_set_questions').select('bank_question_id, exam_set_id').in('bank_question_id', chunk)
   );
-  if (!setQs || setQs.length === 0) return stats;
+  if (setQs.length === 0) return statsForAll();
 
   const setIdsByQuestion = new Map();
   const allSetIds = new Set();
   for (const row of setQs) {
-    if (!setIdsByQuestion.has(row.bank_question_id)) setIdsByQuestion.set(row.bank_question_id, new Set());
-    setIdsByQuestion.get(row.bank_question_id).add(row.exam_set_id);
+    const rep = repOf(row.bank_question_id);
+    if (!setIdsByQuestion.has(rep)) setIdsByQuestion.set(rep, new Set());
+    setIdsByQuestion.get(rep).add(row.exam_set_id);
     allSetIds.add(row.exam_set_id);
   }
 
-  const rounds = await selectInChunks([...allSetIds], chunk =>
+  const rounds = await selectAllInChunks([...allSetIds], chunk =>
     supabase.from('online_exam_rounds').select('id, exam_set_id').in('exam_set_id', chunk)
   );
 
@@ -1259,11 +1288,11 @@ export async function getBankQuestionQualityStats(supabase, questionIds) {
     stats[qid].usageCount = count;
   }
 
-  const targetSet = new Set(questionIds);
   const accum = new Map();
   const addToAccum = (qids, items, n) => {
-    qids.forEach((qid, i) => {
-      if (!targetSet.has(qid)) return;
+    qids.forEach((id, i) => {
+      const qid = repOf(id);
+      if (!stats[qid]) return;
       if (!accum.has(qid)) accum.set(qid, { n: 0, sumPN: 0, pWeight: 0, sumRN: 0, rWeight: 0 });
       const acc = accum.get(qid);
       const it = items[i];
@@ -1275,11 +1304,11 @@ export async function getBankQuestionQualityStats(supabase, questionIds) {
 
   for (const { qids, items, n } of await collectPaperItemStats(supabase, [...allSetIds])) {
     addToAccum(qids, items, n);
-    for (const qid of qids) if (targetSet.has(qid)) stats[qid].paperCount++;
+    for (const qid of new Set(qids.map(repOf))) if (stats[qid]) stats[qid].paperCount++;
   }
 
   const roundIds = rounds.map(r => r.id);
-  const attempts = await selectInChunks(roundIds, chunk =>
+  const attempts = await selectAllInChunks(roundIds, chunk =>
     supabase.from('online_exam_attempts').select('id, round_id').in('round_id', chunk).not('submitted_at', 'is', null)
   );
 
@@ -1292,9 +1321,10 @@ export async function getBankQuestionQualityStats(supabase, questionIds) {
   const qualifyingRounds = rounds.filter(r => (attemptsByRound.get(r.id)?.length || 0) >= 2);
 
   const qualifyingSetIds = [...new Set(qualifyingRounds.map(r => r.exam_set_id))];
-  const allSetQs = await selectInChunks(qualifyingSetIds, chunk =>
-    supabase.from('online_exam_set_questions').select('exam_set_id, seq, bank_question_id').in('exam_set_id', chunk).order('seq', { ascending: true })
+  const allSetQs = await selectAllInChunks(qualifyingSetIds, chunk =>
+    supabase.from('online_exam_set_questions').select('exam_set_id, seq, bank_question_id').in('exam_set_id', chunk)
   );
+  allSetQs.sort((a, b) => a.seq - b.seq);
 
   const questionsBySet = new Map();
   for (const row of allSetQs || []) {
@@ -1303,7 +1333,7 @@ export async function getBankQuestionQualityStats(supabase, questionIds) {
   }
 
   const qualifyingAttemptIds = qualifyingRounds.flatMap(r => attemptsByRound.get(r.id) || []);
-  const answers = await selectInChunks(qualifyingAttemptIds, chunk =>
+  const answers = await selectAllInChunks(qualifyingAttemptIds, chunk =>
     supabase.from('online_exam_answers').select('attempt_id, bank_question_id, is_correct').in('attempt_id', chunk)
   );
 
@@ -1333,7 +1363,7 @@ export async function getBankQuestionQualityStats(supabase, questionIds) {
     };
   }
 
-  return stats;
+  return statsForAll();
 }
 
 // ---------------------------------------------------------------------

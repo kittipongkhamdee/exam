@@ -14,7 +14,7 @@ import { generateExamQuestionPaperPdf } from '../lib/exam-print';
 import { generateExamQuestionPaperDocx } from '../lib/exam-docx';
 import { getConfigValues } from '../lib/config-db';
 import { formatGradeRoom } from '../lib/format';
-import { termKey } from '../lib/subject-term';
+import { groupByTerm, subjectTitle, termKey } from '../lib/subject-term';
 import SubjectOptions from './SubjectOptions';
 import ConfirmDialog from './ConfirmDialog';
 
@@ -352,8 +352,9 @@ function formatSchoolLine(cfg) {
 function groupBySubject(items) {
   const groups = new Map();
   for (const item of items) {
-    const key = `${item.subjects?.subject_name} (ชั้น ${formatGradeRoom(item.subjects?.grade_level, item.subjects?.room)})`;
-    if (!groups.has(key)) groups.set(key, { name: key, gradeLevel: item.subjects?.grade_level, rows: [] });
+    const name = `${subjectTitle(item.subjects)} (ชั้น ${formatGradeRoom(item.subjects?.grade_level, item.subjects?.room)})`;
+    const key = `${termKey(item.subjects)}|${name}`;
+    if (!groups.has(key)) groups.set(key, { key, name, gradeLevel: item.subjects?.grade_level, rows: [] });
     groups.get(key).rows.push(item);
   }
   // Same insertion-order issue groupByGradeLevel fixes below, one level
@@ -383,6 +384,12 @@ function groupByGradeLevel(subjectGroups) {
     if (!b.gradeLevel) return -1;
     return Number(a.gradeLevel) - Number(b.gradeLevel);
   });
+}
+
+// Outermost level of the same list: one section per ภาคเรียน/ปีการศึกษา,
+// newest first, like the วิชา picker (SubjectOptions).
+function groupSetsByTerm(examSets) {
+  return groupByTerm(examSets.map(s => ({ ...s, academic_year: s.subjects?.academic_year, semester: s.subjects?.semester })));
 }
 
 export default function ExamSetTool() {
@@ -1324,61 +1331,68 @@ export default function ExamSetTool() {
         {!setsLoading && examSets.length === 0 && <div className="text-sm text-gray-500">ยังไม่มีชุดข้อสอบ</div>}
         {examSets.length > 0 && (
           <div className="space-y-5">
-            {groupByGradeLevel(groupBySubject(examSets)).map(gradeGroup => (
-              <div key={gradeGroup.name}>
-                <div className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">{gradeGroup.name}</div>
-                <div className="space-y-3">
-                  {gradeGroup.subjectGroups.map(group => {
-                    const expanded = expandedExamSetGroups.has(group.name);
-                    return (
-                      <div key={group.name}>
-                        <button
-                          type="button"
-                          onClick={() => toggleExamSetGroup(group.name)}
-                          className="w-full flex items-center gap-2 mb-2 text-left"
-                        >
-                          <span className="shrink-0 h-6 w-6 rounded-md bg-indigo-100 text-indigo-600 flex items-center justify-center">
-                            <SheetIcon className="h-3.5 w-3.5" />
-                          </span>
-                          <span className="text-sm font-bold text-gray-800">{group.name}</span>
-                          <span className={pill + ' bg-gray-100 text-gray-600'}>{group.rows.length}</span>
-                          <ChevronDownIcon className={"h-3.5 w-3.5 text-gray-400 shrink-0 transition-transform " + (expanded ? '' : '-rotate-90')} />
-                        </button>
-                        {expanded && (
-                          <div className="border border-gray-200 rounded-lg divide-y divide-gray-100">
-                            {group.rows.map((s, i) => (
-                              <div key={s.id} className="flex flex-wrap justify-between items-center gap-3 text-sm px-3 py-2.5">
-                                <div className="min-w-0">
-                                  <div className="font-medium text-gray-900 flex items-center gap-1.5 flex-wrap">
-                                    <span className="text-gray-400 font-normal">{i + 1}.</span> {s.title}
-                                    <span className={pill + ' bg-slate-100 text-slate-700 font-mono'}>รหัส {String(s.set_code).padStart(3, '0')}</span>
+            {groupSetsByTerm(examSets).map(termGroup => (
+              <div key={termGroup.key}>
+                <div className="text-sm font-bold text-indigo-700 bg-indigo-50 rounded-lg px-3 py-1.5 mb-3">{termGroup.label}</div>
+                <div className="space-y-5">
+                {groupByGradeLevel(groupBySubject(termGroup.items)).map(gradeGroup => (
+                  <div key={gradeGroup.name}>
+                    <div className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">{gradeGroup.name}</div>
+                    <div className="space-y-3">
+                      {gradeGroup.subjectGroups.map(group => {
+                        const expanded = expandedExamSetGroups.has(group.key);
+                        return (
+                          <div key={group.key}>
+                            <button
+                              type="button"
+                              onClick={() => toggleExamSetGroup(group.key)}
+                              className="w-full flex items-center gap-2 mb-2 text-left"
+                            >
+                              <span className="shrink-0 h-6 w-6 rounded-md bg-indigo-100 text-indigo-600 flex items-center justify-center">
+                                <SheetIcon className="h-3.5 w-3.5" />
+                              </span>
+                              <span className="text-sm font-bold text-gray-800">{group.name}</span>
+                              <span className={pill + ' bg-gray-100 text-gray-600'}>{group.rows.length}</span>
+                              <ChevronDownIcon className={"h-3.5 w-3.5 text-gray-400 shrink-0 transition-transform " + (expanded ? '' : '-rotate-90')} />
+                            </button>
+                            {expanded && (
+                              <div className="border border-gray-200 rounded-lg divide-y divide-gray-100">
+                                {group.rows.map((s, i) => (
+                                  <div key={s.id} className="flex flex-wrap justify-between items-center gap-3 text-sm px-3 py-2.5">
+                                    <div className="min-w-0">
+                                      <div className="font-medium text-gray-900 flex items-center gap-1.5 flex-wrap">
+                                        <span className="text-gray-400 font-normal">{i + 1}.</span> {s.title}
+                                        <span className={pill + ' bg-slate-100 text-slate-700 font-mono'}>รหัส {String(s.set_code).padStart(3, '0')}</span>
+                                      </div>
+                                      <div className="text-xs text-gray-500 mt-0.5">{s.question_count} ข้อ</div>
+                                      {s.printed_out_of_sync && (
+                                        <div className="text-xs text-amber-700 mt-0.5">⚠ แก้ไขชุดข้อสอบหลังพิมพ์ครั้งล่าสุด — กด &ldquo;พิมพ์ข้อสอบ (A4)&rdquo; อีกครั้งเพื่ออัปเดตกระดาษคำตอบ (OMR) ให้ตรงกัน</div>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-2 flex-wrap max-w-full shrink-0">
+                                      <button className={btnTinyIndigo} disabled={printingId === s.id} onClick={() => openPrintDialog(s)}>
+                                        <PrinterIcon className="h-3.5 w-3.5" /> {printingId === s.id ? 'กำลังโหลด...' : 'พิมพ์ข้อสอบ (A4)'}
+                                      </button>
+                                      <button className={btnTinySky} onClick={() => openCopyDialog(s)}>
+                                        <CopyIcon className="h-3.5 w-3.5" /> คัดลอกไปอีกห้อง
+                                      </button>
+                                      <button className={btnTinyAmber} onClick={() => startEdit(s)}>
+                                        <PencilIcon className="h-3.5 w-3.5" /> แก้ไข
+                                      </button>
+                                      <button className={btnTinyRed} onClick={() => setDeleteTarget(s)}>
+                                        <TrashIcon className="h-3.5 w-3.5" /> ลบ
+                                      </button>
+                                    </div>
                                   </div>
-                                  <div className="text-xs text-gray-500 mt-0.5">{s.question_count} ข้อ</div>
-                                  {s.printed_out_of_sync && (
-                                    <div className="text-xs text-amber-700 mt-0.5">⚠ แก้ไขชุดข้อสอบหลังพิมพ์ครั้งล่าสุด — กด &ldquo;พิมพ์ข้อสอบ (A4)&rdquo; อีกครั้งเพื่ออัปเดตกระดาษคำตอบ (OMR) ให้ตรงกัน</div>
-                                  )}
-                                </div>
-                                <div className="flex items-center gap-2 flex-wrap max-w-full shrink-0">
-                                  <button className={btnTinyIndigo} disabled={printingId === s.id} onClick={() => openPrintDialog(s)}>
-                                    <PrinterIcon className="h-3.5 w-3.5" /> {printingId === s.id ? 'กำลังโหลด...' : 'พิมพ์ข้อสอบ (A4)'}
-                                  </button>
-                                  <button className={btnTinySky} onClick={() => openCopyDialog(s)}>
-                                    <CopyIcon className="h-3.5 w-3.5" /> คัดลอกไปอีกห้อง
-                                  </button>
-                                  <button className={btnTinyAmber} onClick={() => startEdit(s)}>
-                                    <PencilIcon className="h-3.5 w-3.5" /> แก้ไข
-                                  </button>
-                                  <button className={btnTinyRed} onClick={() => setDeleteTarget(s)}>
-                                    <TrashIcon className="h-3.5 w-3.5" /> ลบ
-                                  </button>
-                                </div>
+                                ))}
                               </div>
-                            ))}
+                            )}
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
                 </div>
               </div>
             ))}
